@@ -1,0 +1,35 @@
+# Used by scripts/restore.sh. Overwrites the tables contained in the backup.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: JOB_NAME
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      serviceAccountName: db-backup
+      restartPolicy: Never
+      volumes:
+        - name: work
+          emptyDir: {}
+      initContainers:
+        - name: download
+          image: alpine/k8s:1.35.11
+          command: ["bash", "-ec"]
+          args:
+            - aws s3 cp "s3://$BACKUP_BUCKET/backups/BACKUP_FILE" /work/dump.sql.gz; gunzip /work/dump.sql.gz
+          envFrom:
+            - configMapRef: {name: app-config}
+          volumeMounts:
+            - {name: work, mountPath: /work}
+      containers:
+        - name: restore
+          image: mysql:8.4
+          command: ["bash", "-ec"]
+          args:
+            - MYSQL_PWD="$DB_PASS" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" < /work/dump.sql; echo "Restore finished"
+          envFrom:
+            - configMapRef: {name: app-config}
+            - secretRef: {name: db-secret}
+          volumeMounts:
+            - {name: work, mountPath: /work}

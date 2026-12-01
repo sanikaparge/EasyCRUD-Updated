@@ -1,0 +1,49 @@
+# Daily mysqldump of the RDS database, uploaded to S3
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: db-backup
+spec:
+  schedule: "0 2 * * *"
+  timeZone: Asia/Kolkata
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          serviceAccountName: db-backup
+          restartPolicy: Never
+          volumes:
+            - name: work
+              emptyDir: {}
+          initContainers:
+            - name: dump
+              image: mysql:8.4
+              command: ["bash", "-ec"]
+              args:
+                - >
+                  MYSQL_PWD="$DB_PASS" mysqldump -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER"
+                  --single-transaction --no-tablespaces --set-gtid-purged=OFF
+                  "$DB_NAME" > /work/dump.sql
+              envFrom:
+                - configMapRef: {name: app-config}
+                - secretRef: {name: db-secret}
+              volumeMounts:
+                - {name: work, mountPath: /work}
+          containers:
+            - name: upload
+              image: alpine/k8s:1.35.11
+              command: ["bash", "-ec"]
+              args:
+                - >
+                  FILE="$DB_NAME-$(date -u +%Y%m%d-%H%M%S).sql.gz";
+                  gzip -c /work/dump.sql > "/work/$FILE";
+                  aws s3 cp "/work/$FILE" "s3://$BACKUP_BUCKET/backups/$FILE";
+                  echo "Backup saved: backups/$FILE"
+              envFrom:
+                - configMapRef: {name: app-config}
+              volumeMounts:
+                - {name: work, mountPath: /work}

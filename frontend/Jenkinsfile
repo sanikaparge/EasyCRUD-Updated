@@ -1,0 +1,68 @@
+pipeline {
+    agent {
+        kubernetes {
+            yamlFile 'jenkins/build-pod.yaml'
+            defaultContainer 'tools'
+        }
+    }
+    options {
+        disableConcurrentBuilds()
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    environment {
+        AWS_REGION = 'ap-south-1'
+        APP        = 'frontend'
+        NAMESPACE  = 'easycrud'
+    }
+
+    stages {
+        stage('Registry login') {
+            steps {
+                script {
+                    env.REGISTRY = sh(returnStdout: true, script: 'echo "$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com"').trim()
+                    env.IMAGE = "${env.REGISTRY}/easycrud-${env.APP}:${env.BUILD_NUMBER}"
+                }
+                sh '''
+                    set +x
+                    mkdir -p "$WORKSPACE/.docker"
+                    AUTH=$(printf 'AWS:%s' "$(aws ecr get-login-password --region $AWS_REGION)" | base64 | tr -d '\\n')
+                    printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$AUTH" > "$WORKSPACE/.docker/config.json"
+                '''
+            }
+        }
+        stage('Build and push image') {
+            steps {
+                container('buildkit') {
+                    sh '''
+                        DOCKER_CONFIG="$WORKSPACE/.docker" buildctl-daemonless.sh build \\
+                          --frontend dockerfile.v0 \\
+                          --local context=$APP \\
+                          --local dockerfile=$APP \\
+                          --opt filename=dockerfile \\
+                          --output type=image,name=$IMAGE,push=true
+                    '''
+                }
+            }
+        }
+        stage('Deploy') {
+            steps {
+                sh 'sed "s|IMAGE_PLACEHOLDER|$IMAGE|" k8s/$APP.yaml | kubectl apply -n $NAMESPACE -f -'
+                sh 'kubectl apply -n $NAMESPACE -f k8s/ingress.yaml'
+            }
+        }
+        stage('Verify') {
+            steps {
+                sh 'kubectl rollout status deployment/$APP -n $NAMESPACE --timeout=600s'
+                sh 'kubectl get pods,svc,hpa,pdb -n $NAMESPACE'
+                sh 'kubectl get ingress easycrud -n $NAMESPACE'
+            }
+        }
+    }
+    post {
+        failure {
+            sh 'kubectl get pods -n $NAMESPACE || true'
+            sh 'kubectl logs deployment/$APP -n $NAMESPACE --tail=50 || true'
+        }
+    }
+}

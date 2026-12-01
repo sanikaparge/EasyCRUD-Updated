@@ -1,0 +1,42 @@
+controller:
+  numExecutors: 0
+  javaOpts: "-Xms512m -Xmx1g"
+  resources:
+    requests: {cpu: 300m, memory: 1Gi}
+    limits: {cpu: 1500m, memory: 2Gi}
+  additionalPlugins:
+    - job-dsl
+    - pipeline-stage-view
+  JCasC:
+    security:
+      globalJobDslSecurityConfiguration:
+        useScriptSecurity: false
+    configScripts:
+      pipeline-jobs: |
+        jobs:
+%{ for app in ["backend", "frontend"] ~}
+          - script: >
+              pipelineJob('easycrud-${app}') {
+                definition {
+                  cpsScm {
+                    scm {
+                      git {
+                        remote { url('${git_repo_url}') }
+                        branch('*/${git_branch}')
+                      }
+                    }
+                    scriptPath('${app}/Jenkinsfile')
+                    lightweight(true)
+                  }
+                }
+              }
+%{ endfor ~}
+agent:
+  serviceAccount: jenkins-agent
+serviceAccountAgent:
+  create: false
+  name: jenkins-agent
+persistence:
+  enabled: true
+  storageClass: gp3
+  size: 8Gi

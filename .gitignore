@@ -1,0 +1,11 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+*.tfvars
+.env.local
+/.env
+*.sql
+*.sql.gz
+*.pem
