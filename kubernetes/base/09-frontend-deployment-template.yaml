@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: pargesanika/frontend:latest
+          image: mohitl07/frontend:latest
           imagePullPolicy: Always
           ports:
             - name: http
